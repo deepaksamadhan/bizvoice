@@ -1,0 +1,21 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: bizvoice-db
+    environment:
+      POSTGRES_USER: bizvoice
+      POSTGRES_PASSWORD: bizvoice
+      POSTGRES_DB: bizvoice
+    ports:
+      # Host 5433 avoids conflict with local Homebrew/Postgres.app on 5432
+      - "5433:5432"
+    volumes:
+      - bizvoice_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bizvoice -d bizvoice"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  bizvoice_pgdata:

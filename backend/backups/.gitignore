@@ -1,0 +1,3 @@
+# Keep directory; never commit database dumps (may contain tokens)
+*
+!.gitignore

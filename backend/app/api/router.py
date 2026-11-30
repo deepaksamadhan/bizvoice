@@ -1,0 +1,90 @@
+from fastapi import APIRouter
+
+from app.api import (
+    admin,
+    agents,
+    analytics,
+    api_keys,
+    auth,
+    business,
+    calendar,
+    calls,
+    campaigns,
+    companies,
+    contact_insights,
+    contact_record,
+    contacts,
+    conversations,
+    crm_tasks,
+    crm_views,
+    task_queues,
+    deals,
+    developer,
+    google_integrations,
+    leads,
+    health,
+    integrations,
+    knowledge,
+    organizations,
+    outbound,
+    pipelines,
+    platform_conversations,
+    support_tickets,
+    rbac,
+    tenants,
+    tools,
+    usage,
+    voice_settings,
+    webchat_public,
+    webchat_widgets,
+    webhooks_openai,
+    webhooks_vobiz,
+    webhooks_vobiz_answer,
+    webhooks_whatsapp,
+    whatsapp,
+    workflows,
+)
+
+api_router = APIRouter()
+api_router.include_router(health.router)
+api_router.include_router(webhooks_openai.router)
+api_router.include_router(webhooks_vobiz.router)
+api_router.include_router(webhooks_vobiz_answer.router)
+api_router.include_router(webhooks_whatsapp.router)
+api_router.include_router(whatsapp.router)
+api_router.include_router(webchat_public.router)
+api_router.include_router(webchat_widgets.router)
+api_router.include_router(auth.router)
+api_router.include_router(admin.router)
+api_router.include_router(tenants.router)
+api_router.include_router(api_keys.router)
+api_router.include_router(rbac.router)
+api_router.include_router(organizations.router)
+api_router.include_router(conversations.router)
+api_router.include_router(platform_conversations.router)
+api_router.include_router(support_tickets.router)
+api_router.include_router(integrations.router)
+api_router.include_router(tools.router)
+api_router.include_router(calls.router)
+api_router.include_router(voice_settings.router)
+api_router.include_router(knowledge.router)
+api_router.include_router(outbound.router)
+api_router.include_router(contacts.router)
+api_router.include_router(contact_record.router)
+api_router.include_router(contact_insights.router)
+api_router.include_router(crm_tasks.router)
+api_router.include_router(task_queues.router)
+api_router.include_router(crm_views.router)
+api_router.include_router(google_integrations.router)
+api_router.include_router(companies.router)
+api_router.include_router(pipelines.router)
+api_router.include_router(leads.router)
+api_router.include_router(deals.router)
+api_router.include_router(campaigns.router)
+api_router.include_router(workflows.router)
+api_router.include_router(calendar.router)
+api_router.include_router(business.router)
+api_router.include_router(agents.router)
+api_router.include_router(analytics.router)
+api_router.include_router(usage.router)
+api_router.include_router(developer.router)
