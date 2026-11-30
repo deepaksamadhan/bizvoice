@@ -56,10 +56,10 @@ def crm_db():
     return DB_M9_CRM
 
 
-def test_head_is_0039(crm_db):
-    assert expected_alembic_head() == "0039_hubspot_tasks_full"
+def test_head_is_0040(crm_db):
+    assert expected_alembic_head() == "0040_hubspot_deals_full"
     assert psql_scalar(crm_db, "SELECT version_num FROM alembic_version;") == (
-        "0039_hubspot_tasks_full"
+        "0040_hubspot_deals_full"
     )
 
 

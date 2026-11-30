@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -12,13 +13,35 @@ from app.crm.service import append_activity
 from app.db.models.deal import Deal
 from app.db.models.pipeline import Pipeline, PipelineStage
 
-DEFAULT_STAGE_SPECS = (
-    ("New", 0, False, False),
-    ("Qualified", 1, False, False),
-    ("Proposal", 2, False, False),
-    ("Won", 3, True, False),
-    ("Lost", 4, False, True),
+# HubSpot Sales Pipeline defaults: (name, position, won, lost, probability%)
+DEFAULT_STAGE_SPECS: tuple[tuple[str, int, bool, bool, Decimal], ...] = (
+    ("Appointment Scheduled", 0, False, False, Decimal("20")),
+    ("Qualified To Buy", 1, False, False, Decimal("40")),
+    ("Presentation Scheduled", 2, False, False, Decimal("60")),
+    ("Decision Maker Bought-In", 3, False, False, Decimal("80")),
+    ("Contract Sent", 4, False, False, Decimal("90")),
+    ("Closed Won", 5, True, False, Decimal("100")),
+    ("Closed Lost", 6, False, True, Decimal("0")),
 )
+
+DEFAULT_PIPELINE_NAME = "Sales Pipeline"
+
+
+def seed_default_stages(
+    session: AsyncSession, *, tenant_id: str, pipeline_id: UUID
+) -> None:
+    for name, position, won, lost, probability in DEFAULT_STAGE_SPECS:
+        session.add(
+            PipelineStage(
+                tenant_id=tenant_id,
+                pipeline_id=pipeline_id,
+                name=name,
+                position=position,
+                is_closed_won=won,
+                is_closed_lost=lost,
+                probability=probability,
+            )
+        )
 
 
 async def ensure_default_pipeline(
@@ -41,20 +64,12 @@ async def ensure_default_pipeline(
         await session.flush()
         return any_pipeline
 
-    pipeline = Pipeline(tenant_id=tenant_id, name="Default Sales", is_default=True)
+    pipeline = Pipeline(
+        tenant_id=tenant_id, name=DEFAULT_PIPELINE_NAME, is_default=True
+    )
     session.add(pipeline)
     await session.flush()
-    for name, position, won, lost in DEFAULT_STAGE_SPECS:
-        session.add(
-            PipelineStage(
-                tenant_id=tenant_id,
-                pipeline_id=pipeline.id,
-                name=name,
-                position=position,
-                is_closed_won=won,
-                is_closed_lost=lost,
-            )
-        )
+    seed_default_stages(session, tenant_id=tenant_id, pipeline_id=pipeline.id)
     await session.flush()
     return pipeline
 
@@ -73,6 +88,13 @@ async def list_stages(
         )
     ).all()
     return list(rows)
+
+
+def weighted_amount(amount: Decimal | None, probability: Decimal | float | int) -> Decimal:
+    if amount is None:
+        return Decimal("0")
+    pct = Decimal(str(probability))
+    return (amount * pct / Decimal("100")).quantize(Decimal("0.01"))
 
 
 async def move_deal_stage(

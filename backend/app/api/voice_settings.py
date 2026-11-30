@@ -18,18 +18,12 @@ from app.security.audit import audit_event
 from app.security.rate_limit import enforce_rate_limit
 from app.voice.cascade_outbound import place_cascade_outbound
 from app.voice.engines import (
-    ALL_VOICE_ENGINES,
-    ENGINE_ECONOMY,
     ENGINE_ECONOMY_A,
-    ENGINE_ECONOMY_B,
     ENGINE_PREMIUM,
+    SELECTABLE_VOICE_ENGINES,
     economy_a_is_configured,
     economy_a_is_ready,
     economy_a_pipeline_ready,
-    economy_b_is_configured,
-    economy_b_is_ready,
-    economy_b_pipeline_ready,
-    economy_is_configured,
     is_vobiz_stream_engine,
     normalize_voice_engine,
     premium_is_configured,
@@ -95,19 +89,20 @@ async def set_production_engine(
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     new_engine = normalize_voice_engine(payload.engine)
-    if new_engine not in set(ALL_VOICE_ENGINES):
-        raise HTTPException(status_code=400, detail="Unsupported voice engine")
-    if new_engine == ENGINE_ECONOMY and not economy_is_configured(settings):
+    if new_engine not in set(SELECTABLE_VOICE_ENGINES):
         raise HTTPException(
             status_code=400,
-            detail="Economy – OpenAI Cascade is not configured (OpenAI API key / project missing)",
+            detail=(
+                "That voice engine is no longer available. "
+                "Choose Economy (Sarvam) or Premium."
+            ),
         )
     if new_engine == ENGINE_ECONOMY_A:
         if not economy_a_pipeline_ready(settings):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Economy A is not implemented yet (VOICE_ECONOMY_A_READY=false). "
+                    "Economy (Sarvam) is not implemented yet (VOICE_ECONOMY_A_READY=false). "
                     "Other engines are unchanged."
                 ),
             )
@@ -115,25 +110,8 @@ async def set_production_engine(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Economy A is not configured "
-                    "(Voxtral ASR/TTS + MISTRAL_API_KEY + Vobiz + PUBLIC_BASE_URL)"
-                ),
-            )
-    if new_engine == ENGINE_ECONOMY_B:
-        if not economy_b_pipeline_ready(settings):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Economy B is not implemented yet (VOICE_ECONOMY_B_READY=false). "
-                    "Other engines are unchanged."
-                ),
-            )
-        if not economy_b_is_configured(settings):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Economy B is not configured "
-                    "(Voxtral ASR/TTS + DEEPSEEK_API_KEY + Vobiz + PUBLIC_BASE_URL)"
+                    "Economy (Sarvam) is not configured "
+                    "(SARVAM_API_KEY + Vobiz + PUBLIC_BASE_URL)"
                 ),
             )
     if new_engine == ENGINE_PREMIUM and not premium_is_configured(settings):
@@ -195,34 +173,27 @@ async def start_test_call(
         )
 
     engine = normalize_voice_engine(payload.engine)
-    if engine not in set(ALL_VOICE_ENGINES):
-        raise HTTPException(status_code=400, detail="Unsupported voice engine")
-    if engine == ENGINE_ECONOMY and not economy_is_configured(settings):
+    if engine not in set(SELECTABLE_VOICE_ENGINES):
         raise HTTPException(
-            status_code=400, detail="Economy – OpenAI Cascade is not configured"
+            status_code=400,
+            detail=(
+                "That voice engine is no longer available. "
+                "Choose Economy (Sarvam) or Premium for test calls."
+            ),
         )
     if engine == ENGINE_ECONOMY_A:
         if not economy_a_pipeline_ready(settings):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Economy A test calls are blocked until "
+                    "Economy (Sarvam) test calls are blocked until "
                     "VOICE_ECONOMY_A_READY=true and providers are wired"
                 ),
             )
         if not economy_a_is_ready(settings):
-            raise HTTPException(status_code=400, detail="Economy A is not configured")
-    if engine == ENGINE_ECONOMY_B:
-        if not economy_b_pipeline_ready(settings):
             raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Economy B test calls are blocked until "
-                    "VOICE_ECONOMY_B_READY=true and providers are wired"
-                ),
+                status_code=400, detail="Economy (Sarvam) is not configured"
             )
-        if not economy_b_is_ready(settings):
-            raise HTTPException(status_code=400, detail="Economy B is not configured")
     if engine == ENGINE_PREMIUM and not premium_is_configured(settings):
         raise HTTPException(status_code=400, detail="Premium engine is not configured")
 

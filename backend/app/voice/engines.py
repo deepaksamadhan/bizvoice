@@ -1,14 +1,14 @@
 """Tenant voice-engine identifiers and settings application.
 
-- ``premium_realtime`` — Vobiz + OpenAI Realtime SIP (existing Premium).
-- ``economy`` — Vobiz Stream + OpenAI ASR → LLM → TTS.
+Selectable (Voice settings UI / production switch):
 - ``economy_a`` — Vobiz Stream + Saaras ASR + Sarvam LLM + Bulbul TTS.
-- ``economy_b`` — Vobiz Stream + Saaras ASR + DeepSeek Flash + Bulbul TTS.
+- ``premium_realtime`` — Vobiz + OpenAI Realtime SIP.
 
-Legacy alias ``economy_vobiz_ws`` normalizes to ``economy_b``.
+Legacy runtime ids (still normalized for in-flight / old tenant rows, not shown):
+- ``economy`` — OpenAI cascade (removed from catalog).
+- ``economy_b`` / ``economy_vobiz_ws`` — DeepSeek stack (removed from catalog).
 
-Existing tenants keep ``premium_realtime``. New tenants may default to
-``economy`` only when OpenAI is configured.
+New tenants default to ``economy_a`` when ready, else Premium.
 """
 
 from __future__ import annotations
@@ -39,6 +39,12 @@ ALL_VOICE_ENGINES: tuple[str, ...] = (
     ENGINE_PREMIUM,
 )
 
+# Shown in Voice settings and allowed for production / test-call selection.
+SELECTABLE_VOICE_ENGINES: tuple[str, ...] = (
+    ENGINE_ECONOMY_A,
+    ENGINE_PREMIUM,
+)
+
 VOXTRAL_STACK_ENGINES: frozenset[str] = frozenset(
     {ENGINE_ECONOMY_A, ENGINE_ECONOMY_B}
 )
@@ -46,7 +52,7 @@ VOXTRAL_STACK_ENGINES: frozenset[str] = frozenset(
 ENGINE_LABELS: dict[str, str] = {
     ENGINE_PREMIUM: "Premium – OpenAI Realtime",
     ENGINE_ECONOMY: "Economy – OpenAI Cascade",
-    ENGINE_ECONOMY_A: "Economy A – Sarvam Saaras + Bulbul",
+    ENGINE_ECONOMY_A: "Economy – Sarvam Saaras + Bulbul",
     ENGINE_ECONOMY_B: "Economy B – Sarvam + DeepSeek",
 }
 
@@ -71,8 +77,8 @@ ENGINE_DESCRIPTIONS: dict[str, str] = {
         "existing Vobiz bidirectional Stream."
     ),
     ENGINE_ECONOMY_A: (
-        "Vobiz WebSocket media with Sarvam Saaras speech recognition, Sarvam "
-        "Token Factory LLM, and Bulbul TTS for Indian languages."
+        "Indian-language voice stack: Saaras speech recognition, Sarvam LLM, "
+        "and Bulbul TTS over Vobiz Stream."
     ),
     ENGINE_ECONOMY_B: (
         "Vobiz WebSocket media with Sarvam Saaras speech recognition, DeepSeek "
@@ -248,9 +254,9 @@ def premium_is_configured(settings: Settings) -> bool:
 
 
 def default_voice_engine_for_new_tenant(settings: Settings) -> str:
-    """New tenants get OpenAI Economy only when OpenAI is configured; else Premium."""
-    if economy_is_configured(settings):
-        return ENGINE_ECONOMY
+    """New tenants prefer Economy A when ready; otherwise Premium."""
+    if economy_a_is_ready(settings):
+        return ENGINE_ECONOMY_A
     return ENGINE_PREMIUM
 
 
@@ -389,10 +395,7 @@ def engine_readiness(settings: Settings, engine: str) -> dict[str, Any]:
             provider="saaras+sarvam-llm+bulbul",
             model=_economy_a_model_label(settings),
             missing_hint="set VOICE_ECONOMY_A_READY after providers are wired",
-            ready_notes=(
-                "Vobiz + Saaras ASR + Sarvam LLM + Bulbul TTS. "
-                "Does not fall back to Economy B, OpenAI cascade, or Premium."
-            ),
+            ready_notes="Ready for production and isolated test calls.",
         )
 
     if key == ENGINE_ECONOMY_B:
@@ -404,10 +407,7 @@ def engine_readiness(settings: Settings, engine: str) -> dict[str, Any]:
             provider="saaras+deepseek+bulbul",
             model=_economy_b_model_label(settings),
             missing_hint="set VOICE_ECONOMY_B_READY after providers are wired",
-            ready_notes=(
-                "Vobiz + Saaras ASR + DeepSeek Flash + Bulbul TTS. "
-                "Does not fall back to Economy A, OpenAI cascade, or Premium."
-            ),
+            ready_notes="Legacy DeepSeek stack (removed from Voice settings).",
         )
 
     ok = premium_is_configured(settings)
@@ -443,7 +443,7 @@ def engine_readiness(settings: Settings, engine: str) -> dict[str, Any]:
 def voice_engines_catalog(settings: Settings, production: str | None) -> dict[str, Any]:
     prod = normalize_voice_engine(production)
     engines = []
-    for key in ALL_VOICE_ENGINES:
+    for key in SELECTABLE_VOICE_ENGINES:
         info = engine_readiness(settings, key)
         if key == prod:
             info["selection"] = "active_for_production"
@@ -458,4 +458,5 @@ def voice_engines_catalog(settings: Settings, production: str | None) -> dict[st
         "production_engine": prod,
         "engines": engines,
         "default_for_new_tenants": default_voice_engine_for_new_tenant(settings),
+        "selectable_engines": list(SELECTABLE_VOICE_ENGINES),
     }

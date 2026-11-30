@@ -43,6 +43,8 @@ def test_approved_0002_names_are_allowlisted():
     assert "bizvoice_m18_orgadmin" in ALLOWED_DISPOSABLE_DB_NAMES
     assert "bizvoice_m19_billing" in ALLOWED_DISPOSABLE_DB_NAMES
     assert "bizvoice_m20_webhooks" in ALLOWED_DISPOSABLE_DB_NAMES
+    assert "bizvoice_m23_tasks_full" in ALLOWED_DISPOSABLE_DB_NAMES
+    assert "bizvoice_m24_deals_full" in ALLOWED_DISPOSABLE_DB_NAMES
 
 
 def test_reject_bizvoice_without_allow_live():

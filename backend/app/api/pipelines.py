@@ -1,8 +1,9 @@
-"""Sales pipelines and stages APIs (M10)."""
+"""Sales pipelines and stages APIs (M10 + HubSpot parity)."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
-from app.crm.sales import ensure_default_pipeline, list_stages
+from app.crm.sales import ensure_default_pipeline, list_stages, seed_default_stages
 from app.db.models.pipeline import Pipeline, PipelineStage
 from app.deps import get_db
 
@@ -34,6 +35,8 @@ class StageCreate(BaseModel):
     position: int | None = None
     is_closed_won: bool = False
     is_closed_lost: bool = False
+    probability: Decimal | None = Field(default=None, ge=0, le=100)
+    color: str | None = Field(default=None, max_length=32)
 
 
 class StageUpdate(BaseModel):
@@ -41,6 +44,8 @@ class StageUpdate(BaseModel):
     position: int | None = None
     is_closed_won: bool | None = None
     is_closed_lost: bool | None = None
+    probability: Decimal | None = Field(default=None, ge=0, le=100)
+    color: str | None = Field(default=None, max_length=32)
 
 
 def _stage_item(s: PipelineStage) -> dict:
@@ -51,6 +56,8 @@ def _stage_item(s: PipelineStage) -> dict:
         "position": s.position,
         "is_closed_won": s.is_closed_won,
         "is_closed_lost": s.is_closed_lost,
+        "probability": float(s.probability) if s.probability is not None else 0,
+        "color": s.color,
         "created_at": s.created_at.isoformat() if s.created_at else None,
     }
 
@@ -122,23 +129,7 @@ async def create_pipeline(
     )
     db.add(row)
     await db.flush()
-    for name, position, won, lost in (
-        ("New", 0, False, False),
-        ("Qualified", 1, False, False),
-        ("Proposal", 2, False, False),
-        ("Won", 3, True, False),
-        ("Lost", 4, False, True),
-    ):
-        db.add(
-            PipelineStage(
-                tenant_id=ctx.tenant_id,
-                pipeline_id=row.id,
-                name=name,
-                position=position,
-                is_closed_won=won,
-                is_closed_lost=lost,
-            )
-        )
+    seed_default_stages(db, tenant_id=ctx.tenant_id, pipeline_id=row.id)
     await db.commit()
     await db.refresh(row)
     stages = await list_stages(db, tenant_id=ctx.tenant_id, pipeline_id=row.id)
@@ -220,6 +211,14 @@ async def create_stage(
         if payload.position is not None
         else (max((s.position for s in stages), default=-1) + 1)
     )
+    probability = payload.probability
+    if probability is None:
+        if payload.is_closed_won:
+            probability = Decimal("100")
+        elif payload.is_closed_lost:
+            probability = Decimal("0")
+        else:
+            probability = Decimal("50")
     row = PipelineStage(
         tenant_id=ctx.tenant_id,
         pipeline_id=pipeline_id,
@@ -227,6 +226,8 @@ async def create_stage(
         position=position,
         is_closed_won=payload.is_closed_won,
         is_closed_lost=payload.is_closed_lost,
+        probability=probability,
+        color=payload.color,
     )
     db.add(row)
     await db.commit()

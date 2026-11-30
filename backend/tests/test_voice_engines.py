@@ -45,16 +45,30 @@ def test_economy_a_b_not_collapsed_to_openai_economy():
     assert not is_vobiz_stream_engine(ENGINE_PREMIUM)
 
 
-def test_new_tenant_defaults_to_economy_when_openai_configured():
+def test_new_tenant_defaults_to_economy_a_when_ready():
     settings = Settings(
         openai_api_key="sk-test",
         openai_project_id="proj_test",
+        voice_economy_a_ready=True,
+        sarvam_api_key="sk-sarvam",
+        vobiz_auth_id="MA_TEST",
+        vobiz_auth_token="tok",
+        vobiz_phone_number="+918000000000",
+        public_base_url="https://ex.ngrok-free.app",
     )
-    assert default_voice_engine_for_new_tenant(settings) == ENGINE_ECONOMY
+    assert default_voice_engine_for_new_tenant(settings) == ENGINE_ECONOMY_A
 
 
-def test_new_tenant_defaults_to_premium_without_openai():
-    settings = Settings(openai_api_key="", openai_project_id="")
+def test_new_tenant_defaults_to_premium_when_economy_a_not_ready():
+    settings = Settings(
+        openai_api_key="sk-test",
+        openai_project_id="proj_test",
+        voice_economy_a_ready=False,
+        voice_economy_b_ready=False,
+        voice_economy_vobiz_ws_ready=False,
+        sarvam_api_key="",
+        sarvam_ai_api_key="",
+    )
     assert default_voice_engine_for_new_tenant(settings) == ENGINE_PREMIUM
 
 
@@ -124,7 +138,7 @@ def test_economy_b_ready_when_configured():
     assert engine_readiness(settings, ENGINE_ECONOMY_B)["status"] == "available"
 
 
-def test_catalog_economy_shows_cascade_stack():
+def test_catalog_omits_removed_openai_and_economy_b():
     settings = Settings(
         openai_api_key="sk-test",
         openai_project_id="proj_test",
@@ -134,12 +148,11 @@ def test_catalog_economy_shows_cascade_stack():
         public_base_url="https://ex.ngrok-free.app",
     )
     catalog = voice_engines_catalog(settings, ENGINE_ECONOMY)
-    eco = next(e for e in catalog["engines"] if e["engine"] == ENGINE_ECONOMY)
-    assert eco["inbound_api"] == "cascade"
-    assert eco["model"] == "gpt-4o-mini-transcribe → gpt-4.1-mini → gpt-4o-mini-tts"
-    assert "Vobiz Stream" in eco["architecture"]
-    assert "/webhooks/vobiz/answer" in (eco["webhook_hint"] or "")
-    assert "gpt-live" not in (eco["model"] or "")
+    ids = {e["engine"] for e in catalog["engines"]}
+    assert ENGINE_ECONOMY not in ids
+    assert ENGINE_ECONOMY_B not in ids
+    assert ids == {ENGINE_ECONOMY_A, ENGINE_PREMIUM}
+    assert catalog["production_engine"] == ENGINE_ECONOMY
 
 
 def test_apply_premium_forces_realtime_even_if_global_economy():
@@ -153,7 +166,7 @@ def test_apply_premium_forces_realtime_even_if_global_economy():
     assert applied.openai_inbound_api == "realtime"
 
 
-def test_catalog_marks_production_and_includes_a_b():
+def test_catalog_marks_production_selectable_only():
     settings = Settings(
         openai_api_key="sk-test",
         openai_project_id="proj_test",
@@ -170,8 +183,8 @@ def test_catalog_marks_production_and_includes_a_b():
     catalog = voice_engines_catalog(settings, ENGINE_PREMIUM)
     assert catalog["production_engine"] == ENGINE_PREMIUM
     by_engine = {e["engine"]: e for e in catalog["engines"]}
+    assert set(by_engine) == {ENGINE_ECONOMY_A, ENGINE_PREMIUM}
     assert by_engine[ENGINE_PREMIUM]["selection"] == "active_for_production"
-    assert by_engine[ENGINE_ECONOMY]["selection"] == "available_for_testing"
     assert by_engine[ENGINE_ECONOMY_A]["selection"] == "not_implemented"
-    assert by_engine[ENGINE_ECONOMY_B]["selection"] == "not_implemented"
-    assert len(catalog["engines"]) == 4
+    assert len(catalog["engines"]) == 2
+    assert catalog["selectable_engines"] == [ENGINE_ECONOMY_A, ENGINE_PREMIUM]

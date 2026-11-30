@@ -28,7 +28,7 @@ from tests.m1_disposable import (
 
 TEST_JWT = "test-jwt-secret-m22-crm-tasks-not-prod!!!!"
 PASSWORD = "CrmTasksPass99!"
-HEAD = "0039_hubspot_tasks_full"
+HEAD = "0040_hubspot_deals_full"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -47,7 +47,7 @@ def tasks_db():
     return DB_M22_CRM_TASKS
 
 
-def test_head_is_0039(tasks_db):
+def test_head_is_0040(tasks_db):
     assert expected_alembic_head() == HEAD
     assert psql_scalar(tasks_db, "SELECT version_num FROM alembic_version;") == HEAD
 

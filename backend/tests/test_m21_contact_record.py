@@ -32,7 +32,7 @@ from tests.m1_disposable import (
 
 TEST_JWT = "test-jwt-secret-m21-contact-record-not-prod!"
 PASSWORD = "ContactRecordPass99!"
-HEAD = "0039_hubspot_tasks_full"
+HEAD = "0040_hubspot_deals_full"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -51,7 +51,7 @@ def record_db(tmp_path_factory):
     return DB_M21_CONTACT_RECORD
 
 
-def test_head_is_0038(record_db):
+def test_head_is_0040(record_db):
     assert expected_alembic_head() == HEAD
     assert psql_scalar(record_db, "SELECT version_num FROM alembic_version;") == HEAD
 

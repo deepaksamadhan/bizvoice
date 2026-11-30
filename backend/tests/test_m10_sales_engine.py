@@ -45,10 +45,10 @@ def sales_db():
     return DB_M10_SALES
 
 
-def test_head_is_0013(sales_db):
-    assert expected_alembic_head() == "0027_whatsapp_bot_completion"
+def test_head_is_0040(sales_db):
+    assert expected_alembic_head() == "0040_hubspot_deals_full"
     assert psql_scalar(sales_db, "SELECT version_num FROM alembic_version;") == (
-        "0027_whatsapp_bot_completion"
+        "0040_hubspot_deals_full"
     )
 
 

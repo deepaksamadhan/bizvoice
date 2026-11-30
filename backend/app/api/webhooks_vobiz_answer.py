@@ -18,7 +18,6 @@ from app.config import get_settings
 from app.voice.cascade.session import CascadeSession
 from app.voice.cascade.xml import build_stream_answer_xml
 from app.voice.engines import (
-    ENGINE_ECONOMY,
     ENGINE_ECONOMY_A,
     ENGINE_ECONOMY_B,
     is_vobiz_stream_engine,
@@ -157,12 +156,14 @@ async def vobiz_answer(request: Request) -> Response:
     tenant_id, tenant = await resolve_voice_tenant(settings, to_e164=to_e164)
     provider_id = call_uuid or f"cascade-{from_e164 or 'unknown'}-{to_e164 or 'unknown'}"
     tenant_engine = normalize_voice_engine(
-        getattr(tenant, "voice_engine", None) if tenant is not None else ENGINE_ECONOMY
+        getattr(tenant, "voice_engine", None)
+        if tenant is not None
+        else ENGINE_ECONOMY_A
     )
     # Answer URL is Stream-only. If Premium is production, still serve Stream but
-    # stamp economy OpenAI cascade (ops misconfig). Prefer tenant stream engines.
+    # stamp Economy A (ops misconfig). Prefer tenant stream engines.
     if not is_vobiz_stream_engine(tenant_engine):
-        tenant_engine = ENGINE_ECONOMY
+        tenant_engine = ENGINE_ECONOMY_A
 
     voice_call_id: UUID | None = None
     if vcid_raw:
