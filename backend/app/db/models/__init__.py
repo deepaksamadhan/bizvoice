@@ -13,7 +13,15 @@ from app.db.models.agent_version import AgentVersion
 from app.db.models.api_key import ApiKey
 from app.db.models.business_profile import BusinessProfile
 from app.db.models.calendar_event import CalendarEvent
-from app.db.models.campaign import Campaign, CampaignRecipient
+from app.db.models.campaign import (
+    Campaign,
+    CampaignApproval,
+    CampaignAsset,
+    CampaignEvent,
+    CampaignFolder,
+    CampaignInsight,
+    CampaignRecipient,
+)
 from app.db.models.workflow import (
     AutomationDismissal,
     Workflow,
@@ -83,6 +91,11 @@ __all__ = [
     "BusinessProfile",
     "CalendarEvent",
     "Campaign",
+    "CampaignApproval",
+    "CampaignAsset",
+    "CampaignEvent",
+    "CampaignFolder",
+    "CampaignInsight",
     "CampaignRecipient",
     "Company",
     "Contact",

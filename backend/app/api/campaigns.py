@@ -34,6 +34,13 @@ class CampaignCreate(BaseModel):
     template_name: str | None = Field(default=None, max_length=255)
     language_code: str | None = Field(default=None, max_length=16)
     scheduled_at: datetime | None = None
+    goal: str | None = None
+    notes: str | None = None
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    create_path: str | None = None
+    folder_id: UUID | None = None
+    canvas_json: dict | None = None
 
 
 class CampaignUpdate(BaseModel):
@@ -44,6 +51,15 @@ class CampaignUpdate(BaseModel):
     template_name: str | None = Field(default=None, max_length=255)
     language_code: str | None = Field(default=None, max_length=16)
     scheduled_at: datetime | None = None
+    goal: str | None = None
+    notes: str | None = None
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    folder_id: UUID | None = None
+    canvas_json: dict | None = None
+    audience_json: dict | None = None
+    messaging_json: dict | None = None
+    color: str | None = None
 
 
 class RecipientsAdd(BaseModel):
@@ -69,6 +85,20 @@ def _item(c: Campaign) -> dict:
         "stats": c.stats or default_stats(),
         "started_at": c.started_at.isoformat() if c.started_at else None,
         "completed_at": c.completed_at.isoformat() if c.completed_at else None,
+        "goal": getattr(c, "goal", None),
+        "audience_json": getattr(c, "audience_json", None),
+        "messaging_json": getattr(c, "messaging_json", None),
+        "budget": float(c.budget) if getattr(c, "budget", None) is not None else None,
+        "spend": float(c.spend) if getattr(c, "spend", None) is not None else None,
+        "start_at": c.start_at.isoformat() if getattr(c, "start_at", None) else None,
+        "end_at": c.end_at.isoformat() if getattr(c, "end_at", None) else None,
+        "owner_id": str(c.owner_id) if getattr(c, "owner_id", None) else None,
+        "folder_id": str(c.folder_id) if getattr(c, "folder_id", None) else None,
+        "canvas_json": getattr(c, "canvas_json", None),
+        "brief_files": getattr(c, "brief_files", None),
+        "notes": getattr(c, "notes", None),
+        "color": getattr(c, "color", None),
+        "create_path": getattr(c, "create_path", None),
         "created_at": c.created_at.isoformat() if c.created_at else None,
         "updated_at": c.updated_at.isoformat() if c.updated_at else None,
     }
@@ -136,6 +166,13 @@ async def create_campaign(
         template_name=payload.template_name,
         language_code=payload.language_code,
         scheduled_at=payload.scheduled_at,
+        goal=payload.goal,
+        notes=payload.notes,
+        start_at=payload.start_at,
+        end_at=payload.end_at,
+        create_path=payload.create_path or "scratch",
+        folder_id=payload.folder_id,
+        canvas_json=payload.canvas_json or {"nodes": [], "edges": []},
         stats=default_stats(),
     )
     db.add(row)
@@ -168,9 +205,10 @@ async def update_campaign(
         await set_campaign_status(db, campaign=row, status=str(data.pop("status")))
     if "channel" in data and data["channel"]:
         channel = str(data["channel"]).strip().lower()
-        if channel != "whatsapp":
+        if channel not in {"whatsapp", "email"}:
             raise HTTPException(
-                status_code=400, detail="M14 campaigns support channel=whatsapp only"
+                status_code=400,
+                detail="Supported channels: whatsapp, email",
             )
         data["channel"] = channel
     for key, value in data.items():

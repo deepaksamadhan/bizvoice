@@ -13,6 +13,7 @@ from app.api import (
     calendar,
     calls,
     campaigns,
+    marketing_studio,
     companies,
     contact_insights,
     contact_record,
@@ -89,6 +90,7 @@ api_router.include_router(deals.router)
 api_router.include_router(activity.router)
 api_router.include_router(sales_workspace.router)
 api_router.include_router(campaigns.router)
+api_router.include_router(marketing_studio.router)
 api_router.include_router(emails.router)
 api_router.include_router(email_tracking.router)
 api_router.include_router(workflows.router)
