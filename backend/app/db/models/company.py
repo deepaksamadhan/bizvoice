@@ -43,6 +43,11 @@ class Company(Base):
     prospecting_recommended: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, index=True
     )
+    target_account: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, index=True
+    )
+    icp_tier: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    signals_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     soft_deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True

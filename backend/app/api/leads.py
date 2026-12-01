@@ -91,6 +91,8 @@ async def list_leads(
     q: str | None = Query(default=None),
     contact_id: UUID | None = Query(default=None),
     company_id: UUID | None = Query(default=None),
+    owner_user_id: UUID | None = Query(default=None),
+    unassigned: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
 ):
@@ -102,6 +104,10 @@ async def list_leads(
         stmt = stmt.where(Lead.contact_id == contact_id)
     if company_id:
         stmt = stmt.where(Lead.company_id == company_id)
+    if owner_user_id is not None:
+        stmt = stmt.where(Lead.owner_user_id == owner_user_id)
+    if unassigned:
+        stmt = stmt.where(Lead.owner_user_id.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Lead.title.ilike(like), Lead.source.ilike(like)))

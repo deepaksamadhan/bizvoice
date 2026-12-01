@@ -46,6 +46,8 @@ class CompanyCreate(BaseModel):
     number_of_employees: str | None = Field(default=None, max_length=64)
     lifecycle_status: str | None = Field(default="lead", max_length=32)
     prospecting_recommended: bool | None = None
+    target_account: bool | None = None
+    icp_tier: str | None = Field(default=None, max_length=32)
     metadata: dict | None = None
 
 
@@ -64,13 +66,15 @@ class CompanyUpdate(BaseModel):
     number_of_employees: str | None = Field(default=None, max_length=64)
     lifecycle_status: str | None = Field(default=None, max_length=32)
     prospecting_recommended: bool | None = None
+    target_account: bool | None = None
+    icp_tier: str | None = Field(default=None, max_length=32)
     metadata: dict | None = None
 
 
 class CompanyBulkBody(BaseModel):
     action: str = Field(
         ...,
-        pattern="^(delete|restore|change_lifecycle|assign|recommend|unrecommend)$",
+        pattern="^(delete|restore|change_lifecycle|assign|recommend|unrecommend|mark_target|unmark_target)$",
     )
     ids: list[UUID] = Field(..., min_length=1, max_length=200)
     lifecycle_status: str | None = Field(default=None, max_length=32)
@@ -93,6 +97,8 @@ def _item(c: Company) -> dict:
         "number_of_employees": c.number_of_employees,
         "lifecycle_status": c.lifecycle_status,
         "prospecting_recommended": bool(c.prospecting_recommended),
+        "target_account": bool(getattr(c, "target_account", False)),
+        "icp_tier": getattr(c, "icp_tier", None),
         "metadata": c.metadata_json,
         "soft_deleted_at": (
             c.soft_deleted_at.isoformat() if c.soft_deleted_at else None
@@ -167,6 +173,7 @@ async def list_companies(
     owner_user_id: UUID | None = Query(default=None),
     unassigned: bool = Query(default=False),
     recommended_only: bool = Query(default=False),
+    target_only: bool = Query(default=False),
     deleted_only: bool = Query(default=False),
     sort: str | None = Query(default="name"),
     sort_dir: str = Query(default="asc"),
@@ -199,6 +206,8 @@ async def list_companies(
         stmt = stmt.where(Company.industry.ilike(f"%{industry.strip()}%"))
     if recommended_only:
         stmt = stmt.where(Company.prospecting_recommended.is_(True))
+    if target_only:
+        stmt = stmt.where(Company.target_account.is_(True))
     if unassigned:
         stmt = stmt.where(Company.owner_user_id.is_(None))
     elif owner_user_id is not None:
@@ -271,6 +280,8 @@ async def create_company(
         ),
         lifecycle_status=(payload.lifecycle_status or "lead").strip().lower(),
         prospecting_recommended=bool(payload.prospecting_recommended),
+        target_account=bool(payload.target_account),
+        icp_tier=(payload.icp_tier.strip() if payload.icp_tier else None),
         metadata_json=payload.metadata,
     )
     db.add(row)
@@ -342,6 +353,14 @@ async def bulk_companies(
     elif payload.action == "unrecommend":
         for row in rows:
             row.prospecting_recommended = False
+            row.updated_at = now
+    elif payload.action == "mark_target":
+        for row in rows:
+            row.target_account = True
+            row.updated_at = now
+    elif payload.action == "unmark_target":
+        for row in rows:
+            row.target_account = False
             row.updated_at = now
 
     await db.commit()

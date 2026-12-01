@@ -62,6 +62,13 @@ from app.db.models.membership import Membership
 from app.db.models.organization import Organization
 from app.db.models.permission import Permission
 from app.db.models.refresh_token import RefreshToken
+from app.db.models.sales_workspace import GuidedAction, SalesWorkspaceLayout
+from app.db.models.sequence import (
+    Sequence,
+    SequenceEnrollment,
+    SequenceEnrollmentEvent,
+    SequenceStep,
+)
 from app.db.models.role import Role
 from app.db.models.role_permission import RolePermission
 from app.db.models.tenant import Tenant
@@ -137,7 +144,13 @@ __all__ = [
     "Membership",
     "Organization",
     "Permission",
+    "GuidedAction",
     "RefreshToken",
+    "SalesWorkspaceLayout",
+    "Sequence",
+    "SequenceEnrollment",
+    "SequenceEnrollmentEvent",
+    "SequenceStep",
     "Role",
     "RolePermission",
     "Tenant",

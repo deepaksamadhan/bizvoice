@@ -36,6 +36,7 @@ from app.api import (
     pipelines,
     platform_conversations,
     sales_workspace,
+    sequences,
     support_tickets,
     rbac,
     tenants,
@@ -89,6 +90,7 @@ api_router.include_router(leads.router)
 api_router.include_router(deals.router)
 api_router.include_router(activity.router)
 api_router.include_router(sales_workspace.router)
+api_router.include_router(sequences.router)
 api_router.include_router(campaigns.router)
 api_router.include_router(marketing_studio.router)
 api_router.include_router(emails.router)
