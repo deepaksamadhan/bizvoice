@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
 from app.config import Settings, get_settings
+from app.crm.events import publish_crm_event
 from app.crm.service import contact_timeline, normalize_phone, phones_match
 from app.db.models.company import Company
 from app.db.models.contact import Contact
@@ -24,6 +25,7 @@ from app.integrations.vobiz_recordings import (
     attach_recording_to_call,
     list_recent_recordings,
 )
+from app.workflows.jobs import drain_tenant_jobs
 
 router = APIRouter(prefix="/v1/leads", tags=["leads"])
 
@@ -112,8 +114,10 @@ async def list_leads(
 @router.post("")
 async def create_lead(
     payload: LeadCreate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "leads.write")
     status = (payload.status or "new").strip().lower()
@@ -133,8 +137,25 @@ async def create_lead(
         metadata_json=payload.metadata,
     )
     db.add(row)
+    await db.flush()
+    await publish_crm_event(
+        db,
+        tenant_id=ctx.tenant_id,
+        event_type="lead.created",
+        aggregate_type="lead",
+        aggregate_id=row.id,
+        payload={
+            "lead_id": str(row.id),
+            "title": row.title,
+            "status": row.status,
+            "contact_id": str(row.contact_id) if row.contact_id else None,
+            "company_id": str(row.company_id) if row.company_id else None,
+            "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+        },
+    )
     await db.commit()
     await db.refresh(row)
+    background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 
@@ -304,8 +325,10 @@ async def get_lead(
 async def update_lead(
     lead_id: UUID,
     payload: LeadUpdate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "leads.write")
     row = await db.get(Lead, lead_id)
@@ -316,6 +339,7 @@ async def update_lead(
     clear_company = data.pop("clear_company_id", False)
     if "metadata" in data:
         row.metadata_json = data.pop("metadata")
+    prev_status = row.status
     if "status" in data and data["status"]:
         status = str(data["status"]).strip().lower()
         if status not in LEAD_STATUSES:
@@ -337,8 +361,27 @@ async def update_lead(
     for key, value in data.items():
         setattr(row, key, value)
     row.updated_at = datetime.now(timezone.utc)
+    status_changed = prev_status != row.status
+    if status_changed:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="lead.status_changed",
+            aggregate_type="lead",
+            aggregate_id=row.id,
+            payload={
+                "lead_id": str(row.id),
+                "status": row.status,
+                "previous_status": prev_status,
+                "contact_id": str(row.contact_id) if row.contact_id else None,
+                "company_id": str(row.company_id) if row.company_id else None,
+                "changed_fields": ["status"],
+            },
+        )
     await db.commit()
     await db.refresh(row)
+    if status_changed:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 

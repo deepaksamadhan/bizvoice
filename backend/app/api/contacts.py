@@ -1,18 +1,23 @@
-"""Contacts CRM entity APIs (M9 foundation)."""
+"""Contacts CRM entity APIs (M9 + HubSpot Contacts parity)."""
 
 from __future__ import annotations
 
+import csv
+import io
+import uuid
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
 from app.config import Settings, get_settings
+from app.crm.events import publish_crm_event
 from app.crm.service import (
     append_activity,
     contact_timeline_page,
@@ -20,6 +25,7 @@ from app.crm.service import (
     linked_voice_calls,
     normalize_phone,
 )
+from app.workflows.jobs import drain_tenant_jobs
 from app.db.models.company import Company
 from app.db.models.contact import Contact
 from app.db.models.contact_company import ContactCompany
@@ -37,14 +43,22 @@ from app.integrations.vobiz_recordings import (
 
 router = APIRouter(prefix="/v1/contacts", tags=["contacts"])
 
+CONTACT_SORT_KEYS = frozenset({"created", "updated", "name", "email"})
+
 
 class ContactCreate(BaseModel):
     full_name: str | None = Field(default=None, max_length=255)
+    first_name: str | None = Field(default=None, max_length=120)
+    last_name: str | None = Field(default=None, max_length=120)
     phone_e164: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=320)
     company: str | None = Field(default=None, max_length=255)
     company_id: UUID | None = None
     lifecycle_status: str | None = Field(default="lead", max_length=32)
+    lead_status: str | None = Field(default=None, max_length=64)
+    job_title: str | None = Field(default=None, max_length=120)
+    city: str | None = Field(default=None, max_length=120)
+    owner_user_id: UUID | None = None
     source: str | None = Field(default=None, max_length=64)
     notes: str | None = None
     metadata: dict | None = None
@@ -65,6 +79,17 @@ class ContactUpdate(BaseModel):
     clear_owner: bool = False
     city: str | None = Field(default=None, max_length=120)
     lead_status: str | None = Field(default=None, max_length=64)
+    job_title: str | None = Field(default=None, max_length=120)
+
+
+class ContactBulkBody(BaseModel):
+    action: str = Field(
+        ...,
+        pattern="^(delete|restore|change_lifecycle|assign)$",
+    )
+    ids: list[UUID] = Field(..., min_length=1, max_length=200)
+    lifecycle_status: str | None = Field(default=None, max_length=32)
+    owner_user_id: UUID | None = None
 
 
 class ActivityCreate(BaseModel):
@@ -82,6 +107,17 @@ class ActivityUpdate(BaseModel):
     metadata: dict | None = None
 
 
+def _compose_full_name(
+    full_name: str | None,
+    first_name: str | None,
+    last_name: str | None,
+) -> str | None:
+    if full_name and full_name.strip():
+        return full_name.strip()
+    parts = [p.strip() for p in (first_name or "", last_name or "") if p and p.strip()]
+    return " ".join(parts) or None
+
+
 def _item(c: Contact) -> dict:
     return {
         "id": str(c.id),
@@ -92,11 +128,15 @@ def _item(c: Contact) -> dict:
         "company_id": str(c.company_id) if c.company_id else None,
         "lifecycle_status": c.lifecycle_status,
         "lead_status": c.lead_status,
+        "job_title": c.job_title,
         "city": c.city,
         "owner_user_id": str(c.owner_user_id) if c.owner_user_id else None,
         "source": c.source,
         "notes": c.notes,
         "metadata": c.metadata_json,
+        "soft_deleted_at": (
+            c.soft_deleted_at.isoformat() if c.soft_deleted_at else None
+        ),
         "created_at": c.created_at.isoformat() if c.created_at else None,
         "updated_at": c.updated_at.isoformat() if c.updated_at else None,
     }
@@ -202,13 +242,23 @@ async def list_contacts(
     ctx: AuthContext = Depends(get_auth_context),
     q: str | None = Query(default=None),
     lifecycle_status: str | None = Query(default=None),
+    lead_status: str | None = Query(default=None),
+    owner_user_id: UUID | None = Query(default=None),
+    unassigned: bool = Query(default=False),
     created_after: datetime | None = Query(default=None),
+    deleted_only: bool = Query(default=False),
     sort: str | None = Query(default="updated"),
+    sort_dir: str = Query(default="desc"),
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     await require_permission(ctx, db, "contacts.read")
     stmt = select(Contact).where(Contact.tenant_id == ctx.tenant_id)
+    if deleted_only:
+        stmt = stmt.where(Contact.soft_deleted_at.is_not(None))
+    else:
+        stmt = stmt.where(Contact.soft_deleted_at.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -217,53 +267,92 @@ async def list_contacts(
                 Contact.phone_e164.ilike(like),
                 Contact.email.ilike(like),
                 Contact.company.ilike(like),
+                Contact.job_title.ilike(like),
             )
         )
     if lifecycle_status and lifecycle_status.strip():
         stmt = stmt.where(
             Contact.lifecycle_status == lifecycle_status.strip().lower()
         )
+    if lead_status and lead_status.strip():
+        stmt = stmt.where(Contact.lead_status == lead_status.strip().lower())
+    if unassigned:
+        stmt = stmt.where(Contact.owner_user_id.is_(None))
+    elif owner_user_id is not None:
+        stmt = stmt.where(Contact.owner_user_id == owner_user_id)
     if created_after is not None:
         stmt = stmt.where(Contact.created_at >= created_after)
+
     sort_key = (sort or "updated").strip().lower()
+    if sort_key not in CONTACT_SORT_KEYS:
+        sort_key = "updated"
+    ascending = (sort_dir or "desc").strip().lower() == "asc"
     if sort_key == "name":
-        order = Contact.full_name.asc().nulls_last()
+        col = Contact.full_name
+    elif sort_key == "email":
+        col = Contact.email
     elif sort_key == "created":
-        order = Contact.created_at.desc()
+        col = Contact.created_at
     else:
-        order = Contact.updated_at.desc()
-    rows = (await db.scalars(stmt.order_by(order).limit(limit))).all()
-    return {"items": [_item(c) for c in rows]}
+        col = Contact.updated_at
+    order = col.asc().nulls_last() if ascending else col.desc().nulls_last()
+
+    total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = (await db.scalars(stmt.order_by(order).offset(offset).limit(limit))).all()
+    return {"items": [_item(c) for c in rows], "total": int(total or 0)}
 
 
 @router.post("")
 async def create_contact(
     payload: ContactCreate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "contacts.write")
     phone = normalize_phone(payload.phone_e164)
     await _ensure_company(db, ctx.tenant_id, payload.company_id)
+    full_name = _compose_full_name(
+        payload.full_name, payload.first_name, payload.last_name
+    )
+    email = (payload.email or "").strip().lower() or None
+    if not full_name and not email and not phone:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide a name, email, or phone",
+        )
     if phone:
         existing = await db.scalar(
             select(Contact).where(
                 Contact.tenant_id == ctx.tenant_id,
                 Contact.phone_e164 == phone,
+                Contact.soft_deleted_at.is_(None),
             )
         )
         if existing is not None:
             raise HTTPException(
                 status_code=409, detail="Contact with this phone already exists"
             )
+
+    owner = payload.owner_user_id
+    if owner is None and getattr(ctx, "user_id", None):
+        owner = ctx.user_id
+    if owner is not None:
+        await _ensure_member(db, ctx.tenant_id, owner)
+
     row = Contact(
         tenant_id=ctx.tenant_id,
-        full_name=payload.full_name,
+        full_name=full_name,
         phone_e164=phone,
-        email=(payload.email or "").strip().lower() or None,
+        email=email,
         company=payload.company,
         company_id=payload.company_id,
-        lifecycle_status=(payload.lifecycle_status or "lead").strip(),
+        lifecycle_status=(payload.lifecycle_status or "lead").strip().lower(),
+        lead_status=(payload.lead_status.strip().lower() if payload.lead_status else None),
+        job_title=(payload.job_title.strip() if payload.job_title else None),
+        city=(payload.city.strip() if payload.city else None),
+        owner_user_id=owner,
         source=payload.source,
         notes=payload.notes,
         metadata_json=payload.metadata,
@@ -272,9 +361,256 @@ async def create_contact(
     await db.flush()
     if payload.company_id:
         await sync_primary_company_link(db, ctx.tenant_id, row.id, payload.company_id)
+    await publish_crm_event(
+        db,
+        tenant_id=ctx.tenant_id,
+        event_type="contact.created",
+        aggregate_type="contact",
+        aggregate_id=row.id,
+        payload={
+            "contact_id": str(row.id),
+            "email": row.email,
+            "full_name": row.full_name,
+            "lifecycle_status": row.lifecycle_status,
+            "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+            "company_id": str(row.company_id) if row.company_id else None,
+        },
+    )
     await db.commit()
     await db.refresh(row)
+    background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
+
+
+@router.post("/bulk")
+async def bulk_contacts(
+    payload: ContactBulkBody,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_permission(ctx, db, "contacts.write")
+    rows = (
+        await db.scalars(
+            select(Contact).where(
+                Contact.tenant_id == ctx.tenant_id,
+                Contact.id.in_(payload.ids),
+            )
+        )
+    ).all()
+    if len(rows) != len(set(payload.ids)):
+        raise HTTPException(status_code=404, detail="One or more contacts not found")
+
+    now = datetime.now(timezone.utc)
+    if payload.action == "delete":
+        for row in rows:
+            row.soft_deleted_at = now
+            row.updated_at = now
+    elif payload.action == "restore":
+        for row in rows:
+            row.soft_deleted_at = None
+            row.updated_at = now
+    elif payload.action == "change_lifecycle":
+        if not payload.lifecycle_status or not payload.lifecycle_status.strip():
+            raise HTTPException(status_code=400, detail="lifecycle_status required")
+        status = payload.lifecycle_status.strip().lower()
+        for row in rows:
+            row.lifecycle_status = status
+            row.updated_at = now
+    elif payload.action == "assign":
+        if payload.owner_user_id is not None:
+            await _ensure_member(db, ctx.tenant_id, payload.owner_user_id)
+        for row in rows:
+            row.owner_user_id = payload.owner_user_id
+            row.updated_at = now
+
+    await db.commit()
+    return {"ok": True, "count": len(rows)}
+
+
+@router.get("/export")
+async def export_contacts(
+    ctx: AuthContext = Depends(get_auth_context),
+    q: str | None = Query(default=None),
+    lifecycle_status: str | None = Query(default=None),
+    owner_user_id: UUID | None = Query(default=None),
+    unassigned: bool = Query(default=False),
+    deleted_only: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_permission(ctx, db, "contacts.read")
+    stmt = select(Contact).where(Contact.tenant_id == ctx.tenant_id)
+    if deleted_only:
+        stmt = stmt.where(Contact.soft_deleted_at.is_not(None))
+    else:
+        stmt = stmt.where(Contact.soft_deleted_at.is_(None))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Contact.full_name.ilike(like),
+                Contact.email.ilike(like),
+                Contact.phone_e164.ilike(like),
+                Contact.company.ilike(like),
+            )
+        )
+    if lifecycle_status and lifecycle_status.strip():
+        stmt = stmt.where(
+            Contact.lifecycle_status == lifecycle_status.strip().lower()
+        )
+    if unassigned:
+        stmt = stmt.where(Contact.owner_user_id.is_(None))
+    elif owner_user_id is not None:
+        stmt = stmt.where(Contact.owner_user_id == owner_user_id)
+
+    rows = (
+        await db.scalars(stmt.order_by(Contact.updated_at.desc()).limit(2000))
+    ).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "full_name",
+            "email",
+            "phone_e164",
+            "company",
+            "lifecycle_status",
+            "lead_status",
+            "job_title",
+            "city",
+            "owner_user_id",
+            "notes",
+        ]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                row.full_name or "",
+                row.email or "",
+                row.phone_e164 or "",
+                row.company or "",
+                row.lifecycle_status or "",
+                row.lead_status or "",
+                row.job_title or "",
+                row.city or "",
+                str(row.owner_user_id) if row.owner_user_id else "",
+                (row.notes or "").replace("\n", " ").strip(),
+            ]
+        )
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="contacts-export.csv"'
+        },
+    )
+
+
+@router.post("/import")
+async def import_contacts(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+    file: UploadFile = File(...),
+):
+    await require_permission(ctx, db, "contacts.write")
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8") from exc
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV has no header row")
+
+    def _cell(row: dict, *keys: str) -> str:
+        lower = {
+            str(k).strip().lower(): (v or "") for k, v in row.items() if k is not None
+        }
+        for key in keys:
+            val = lower.get(key.lower())
+            if val is not None and str(val).strip():
+                return str(val).strip()
+        return ""
+
+    batch_id = uuid.uuid4().hex[:16]
+    created = 0
+    errors: list[dict] = []
+    owner_default = getattr(ctx, "user_id", None)
+
+    for i, row in enumerate(reader, start=2):
+        first = _cell(row, "first_name", "First name", "First Name")
+        last = _cell(row, "last_name", "Last name", "Last Name")
+        full_name = _compose_full_name(
+            _cell(row, "full_name", "name", "Name", "Contact name", "Contact Name")
+            or None,
+            first or None,
+            last or None,
+        )
+        email = (_cell(row, "email", "Email", "E-mail") or "").lower() or None
+        phone_raw = _cell(row, "phone_e164", "phone", "Phone", "Phone Number", "Phone number")
+        phone = normalize_phone(phone_raw) if phone_raw else None
+        if not full_name and not email and not phone:
+            errors.append({"row": i, "error": "name, email, or phone required"})
+            continue
+
+        lifecycle = (
+            _cell(
+                row,
+                "lifecycle_status",
+                "lifecycle stage",
+                "Lifecycle Stage",
+                "Lifecycle stage",
+            )
+            or "lead"
+        ).strip().lower().replace(" ", "_")
+        lead = _cell(row, "lead_status", "Lead Status", "Lead status") or None
+        if lead:
+            lead = lead.strip().lower().replace(" ", "_")
+        job_title = _cell(row, "job_title", "Job Title", "Job title", "Title") or None
+        city = _cell(row, "city", "City") or None
+        company = _cell(row, "company", "Company", "Primary company") or None
+        notes = _cell(row, "notes", "Notes", "Description") or None
+
+        if phone:
+            existing = await db.scalar(
+                select(Contact).where(
+                    Contact.tenant_id == ctx.tenant_id,
+                    Contact.phone_e164 == phone,
+                    Contact.soft_deleted_at.is_(None),
+                )
+            )
+            if existing is not None:
+                errors.append({"row": i, "error": "phone already exists"})
+                continue
+
+        db.add(
+            Contact(
+                tenant_id=ctx.tenant_id,
+                full_name=full_name[:255] if full_name else None,
+                email=email[:320] if email else None,
+                phone_e164=phone,
+                company=company[:255] if company else None,
+                lifecycle_status=lifecycle[:32],
+                lead_status=lead[:64] if lead else None,
+                job_title=job_title[:120] if job_title else None,
+                city=city[:120] if city else None,
+                notes=notes,
+                owner_user_id=owner_default,
+                metadata_json={"import_batch_id": batch_id},
+            )
+        )
+        created += 1
+
+    await db.commit()
+    return {
+        "ok": True,
+        "import_batch_id": batch_id,
+        "created": created,
+        "errors": errors[:50],
+        "error_count": len(errors),
+    }
 
 
 @router.get("/{contact_id}")
@@ -546,8 +882,10 @@ async def delete_contact_activity(
 async def update_contact(
     contact_id: UUID,
     payload: ContactUpdate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "contacts.write")
     row = await get_tenant_contact(db, ctx.tenant_id, contact_id)
@@ -574,7 +912,11 @@ async def update_contact(
         data["lifecycle_status"] = str(data["lifecycle_status"]).strip().lower()
 
     events: list[tuple[str, str, dict]] = []
+    owner_changed = False
+    prev_owner = row.owner_user_id
+    changed_fields: list[str] = []
     if "lifecycle_status" in data and data["lifecycle_status"] != row.lifecycle_status:
+        changed_fields.append("lifecycle_status")
         events.append(
             (
                 f"Lifecycle stage changed to {_label(data['lifecycle_status'])}",
@@ -583,6 +925,7 @@ async def update_contact(
             )
         )
     if "lead_status" in data and data["lead_status"] != row.lead_status:
+        changed_fields.append("lead_status")
         events.append(
             (
                 f"Lead status changed to {_label(data['lead_status'])}",
@@ -591,6 +934,8 @@ async def update_contact(
             )
         )
     if "owner_user_id" in data and data["owner_user_id"] != row.owner_user_id:
+        owner_changed = True
+        changed_fields.append("owner_user_id")
         new_owner = data["owner_user_id"]
         owner_name = "nobody"
         if new_owner is not None:
@@ -609,6 +954,8 @@ async def update_contact(
         )
 
     for key, value in data.items():
+        if key not in changed_fields and getattr(row, key, None) != value:
+            changed_fields.append(key)
         setattr(row, key, value)
     row.updated_at = datetime.now(timezone.utc)
     if "company_id" in data:
@@ -626,8 +973,40 @@ async def update_contact(
             source_id=str(ctx.user_id) if ctx.user_id else None,
             metadata=meta,
         )
+    if changed_fields:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="contact.updated",
+            aggregate_type="contact",
+            aggregate_id=row.id,
+            payload={
+                "contact_id": str(row.id),
+                "email": row.email,
+                "lifecycle_status": row.lifecycle_status,
+                "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+                "company_id": str(row.company_id) if row.company_id else None,
+                "changed_fields": changed_fields,
+            },
+        )
+    if owner_changed:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="contact.owner_changed",
+            aggregate_type="contact",
+            aggregate_id=row.id,
+            payload={
+                "contact_id": str(row.id),
+                "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+                "previous_owner_user_id": str(prev_owner) if prev_owner else None,
+                "changed_fields": ["owner_user_id"],
+            },
+        )
     await db.commit()
     await db.refresh(row)
+    if changed_fields:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return await _detail(db, ctx.tenant_id, row)
 
 
@@ -729,16 +1108,34 @@ async def enrich_contact(
     return {"contact": _item(row), "enriched": enriched}
 
 
-@router.delete("/{contact_id}")
-async def delete_contact(
+@router.post("/{contact_id}/restore")
+async def restore_contact(
     contact_id: UUID,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ):
     await require_permission(ctx, db, "contacts.write")
-    row = await db.get(Contact, contact_id)
-    if row is None or row.tenant_id != ctx.tenant_id:
-        raise HTTPException(status_code=404, detail="Contact not found")
-    await db.delete(row)
+    row = await get_tenant_contact(db, ctx.tenant_id, contact_id)
+    row.soft_deleted_at = None
+    row.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(row)
+    return _item(row)
+
+
+@router.delete("/{contact_id}")
+async def delete_contact(
+    contact_id: UUID,
+    hard: bool = Query(default=False),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_permission(ctx, db, "contacts.write")
+    row = await get_tenant_contact(db, ctx.tenant_id, contact_id)
+    if hard:
+        await db.delete(row)
+    else:
+        row.soft_deleted_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return {"ok": True}

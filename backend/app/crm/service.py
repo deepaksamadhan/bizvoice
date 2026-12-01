@@ -171,6 +171,12 @@ def timeline_category(activity_type: str | None) -> str:
     t = (activity_type or "").strip().lower()
     if t in {"note", "email", "call", "task", "meeting", "message"}:
         return t
+    if t in {"email_open", "email_click", "email_sent", "email_revisit"}:
+        return "email"
+    if t in {"document_view", "document_open"}:
+        return "message"
+    if t in {"workflow", "workflow_executed"}:
+        return "system"
     return "system"
 
 

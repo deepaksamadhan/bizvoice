@@ -122,9 +122,10 @@ async def create_campaign(
 ):
     await require_permission(ctx, db, "campaigns.write")
     channel = (payload.channel or "whatsapp").strip().lower()
-    if channel != "whatsapp":
+    if channel not in {"whatsapp", "email"}:
         raise HTTPException(
-            status_code=400, detail="M14 campaigns support channel=whatsapp only"
+            status_code=400,
+            detail="Supported channels: whatsapp, email",
         )
     row = Campaign(
         tenant_id=ctx.tenant_id,

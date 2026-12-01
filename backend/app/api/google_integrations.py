@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 from datetime import datetime, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
@@ -32,6 +32,7 @@ class SyncBody(BaseModel):
 class AuthUrlBody(BaseModel):
     sync_calendar: bool = True
     sync_contacts: bool = True
+    return_to: str | None = None
 
 
 def _encode_state(tenant_id: str, prefs: dict) -> str:
@@ -45,6 +46,41 @@ def _decode_state(state: str) -> dict:
         return json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Invalid OAuth state") from exc
+
+
+def _safe_return_to(value: object, fallback: str = "/app/integrations") -> str:
+    raw = str(value or "").strip()
+    if not raw.startswith("/app/"):
+        return fallback
+    if any(ch in raw for ch in (":", "\\", "\n", "\r", "\0")):
+        return fallback
+    if "//" in raw:
+        return fallback
+    return raw
+
+
+def _frontend_redirect(
+    settings: Settings,
+    return_to: str,
+    *,
+    google: str,
+    reason: str | None = None,
+) -> str:
+    base = (settings.google_oauth_success_redirect or "").strip() or (
+        "http://localhost:3000/app/integrations"
+    )
+    parsed = urlparse(base)
+    origin_url = (
+        f"{parsed.scheme}://{parsed.netloc}"
+        if parsed.scheme and parsed.netloc
+        else "http://localhost:3000"
+    )
+    path = _safe_return_to(return_to)
+    sep = "&" if "?" in path else "?"
+    url = f"{origin_url}{path}{sep}google={google}"
+    if reason:
+        url = f"{url}&{urlencode({'reason': reason[:80]})}"
+    return url
 
 
 @router.get("/status")
@@ -82,6 +118,9 @@ async def google_auth_url(
     prefs = {
         "calendar": True if body is None else body.sync_calendar,
         "contacts": True if body is None else body.sync_contacts,
+        "return_to": _safe_return_to(
+            None if body is None else body.return_to
+        ),
     }
     state = _encode_state(ctx.tenant_id, prefs)
     return {"url": google.build_auth_url(settings=settings, state=state)}
@@ -104,16 +143,18 @@ async def google_callback(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    redirect = (settings.google_oauth_success_redirect or "").strip() or (
-        "http://localhost:3000/app/integrations"
-    )
+    return_to = "/app/integrations"
     if error:
-        sep = "&" if "?" in redirect else "?"
-        return RedirectResponse(f"{redirect}{sep}google=error&reason={error}")
+        return RedirectResponse(
+            _frontend_redirect(
+                settings, return_to, google="error", reason=str(error)
+            )
+        )
     if not code or not state:
         raise HTTPException(status_code=400, detail="Missing code/state")
     payload = _decode_state(state)
     tenant_id = str(payload.get("tenant_id") or "").strip()
+    return_to = _safe_return_to(payload.get("return_to"))
     if not tenant_id:
         raise HTTPException(status_code=400, detail="Invalid state tenant")
     try:
@@ -130,11 +171,14 @@ async def google_callback(
         )
     except Exception as exc:
         logger.exception("Google OAuth callback failed")
-        sep = "&" if "?" in redirect else "?"
-        reason = urlencode({"reason": str(exc)[:80]})
-        return RedirectResponse(f"{redirect}{sep}google=error&{reason}")
-    sep = "&" if "?" in redirect else "?"
-    return RedirectResponse(f"{redirect}{sep}google=connected")
+        return RedirectResponse(
+            _frontend_redirect(
+                settings, return_to, google="error", reason=str(exc)
+            )
+        )
+    return RedirectResponse(
+        _frontend_redirect(settings, return_to, google="connected")
+    )
 
 
 @router.post("/disconnect")

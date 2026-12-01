@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, time, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,8 @@ from sqlalchemy.orm import aliased
 
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
+from app.config import Settings, get_settings
+from app.crm.events import publish_crm_event
 from app.crm.service import append_activity
 from app.crm.task_constants import (
     OPEN_TASK_STATUSES,
@@ -38,6 +40,7 @@ from app.crm.task_service import (
     task_item,
 )
 from app.db.models.contact import Contact
+from app.workflows.jobs import drain_tenant_jobs
 from app.db.models.crm_task import CrmTask
 from app.db.models.crm_task_association import CrmTaskAssociation
 from app.db.models.crm_task_queue import CrmTaskQueue
@@ -406,8 +409,10 @@ async def list_tasks(
 @router.post("")
 async def create_task(
     payload: TaskCreate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "activities.write")
     await _ensure_assignee(db, ctx.tenant_id, payload.assignee_user_id)
@@ -462,8 +467,38 @@ async def create_task(
         source_id=str(task.id),
         metadata={"task_id": str(task.id), "due_at": iso(task.due_at), "event": "created"},
     )
+    await publish_crm_event(
+        db,
+        tenant_id=ctx.tenant_id,
+        event_type="task.created",
+        aggregate_type="task",
+        aggregate_id=task.id,
+        payload={
+            "task_id": str(task.id),
+            "title": task.title,
+            "status": task.status,
+            "contact_id": str(task.contact_id) if task.contact_id else None,
+            "assignee_user_id": str(task.assignee_user_id)
+            if task.assignee_user_id
+            else None,
+        },
+    )
+    if task.status == "completed":
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="task.completed",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={
+                "task_id": str(task.id),
+                "title": task.title,
+                "contact_id": str(task.contact_id) if task.contact_id else None,
+            },
+        )
     await db.commit()
     await db.refresh(task)
+    background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return await enrich_task(db, task)
 
 
@@ -679,8 +714,10 @@ async def get_task(
 async def update_task(
     task_id: UUID,
     payload: TaskUpdate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "activities.write")
     task = await _get_task(db, ctx.tenant_id, task_id)
@@ -745,7 +782,8 @@ async def update_task(
         )
     task.updated_at = datetime.now(timezone.utc)
 
-    if was_open and task.status == "completed":
+    completed_now = was_open and task.status == "completed"
+    if completed_now:
         await spawn_recurring_if_needed(db, task=task, trigger="completed")
         await _maybe_activity_for_contact(
             db,
@@ -756,8 +794,22 @@ async def update_task(
             source_id=str(task.id),
             metadata={"task_id": str(task.id), "event": "completed"},
         )
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="task.completed",
+            aggregate_type="task",
+            aggregate_id=task.id,
+            payload={
+                "task_id": str(task.id),
+                "title": task.title,
+                "contact_id": str(task.contact_id) if task.contact_id else None,
+            },
+        )
     await db.commit()
     await db.refresh(task)
+    if completed_now:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return await enrich_task(db, task)
 
 

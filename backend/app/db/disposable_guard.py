@@ -49,6 +49,9 @@ ALLOWED_DISPOSABLE_DB_NAMES: frozenset[str] = frozenset(
         "bizvoice_m22_crm_tasks",
         "bizvoice_m23_tasks_full",
         "bizvoice_m24_deals_full",
+        "bizvoice_m25_contacts_full",
+        "bizvoice_m26_companies_full",
+        "bizvoice_m27_crm_wf_email",
     }
 )
 

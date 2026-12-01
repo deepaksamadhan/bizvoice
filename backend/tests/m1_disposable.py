@@ -55,6 +55,8 @@ DB_M21_CONTACT_RECORD = "bizvoice_m21_contact_record"
 DB_M22_CRM_TASKS = "bizvoice_m22_crm_tasks"
 DB_M23_TASKS_FULL = "bizvoice_m23_tasks_full"
 DB_M24_DEALS_FULL = "bizvoice_m24_deals_full"
+DB_M25_CONTACTS_FULL = "bizvoice_m25_contacts_full"
+DB_M26_COMPANIES_FULL = "bizvoice_m26_companies_full"
 
 
 def async_url(db_name: str) -> str:
@@ -268,6 +270,11 @@ def live_bizvoice_untouched() -> None:
         "0038_hubspot_task_statuses",
         "0039_hubspot_tasks_full",
         "0040_hubspot_deals_full",
+        "0041_hubspot_contacts_full",
+        "0042_hubspot_companies_full",
+        "0043_company_create_fields",
+        "0044_company_recommended",
+        "0045_crm_events_email",
     }, (
         f"Live bizvoice revision drifted to {version!r}; "
         "disposable tests must not downgrade live"
@@ -324,6 +331,8 @@ __all__ = [
     "DB_M22_CRM_TASKS",
     "DB_M23_TASKS_FULL",
     "DB_M24_DEALS_FULL",
+    "DB_M25_CONTACTS_FULL",
+    "DB_M26_COMPANIES_FULL",
     "FORBIDDEN_DB_NAME",
     "alembic",
     "async_url",

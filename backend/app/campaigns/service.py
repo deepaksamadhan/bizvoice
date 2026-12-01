@@ -1,4 +1,4 @@
-"""WhatsApp campaign recipients + run helpers."""
+"""Campaign recipients + run helpers (WhatsApp + email)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ CAMPAIGN_STATUSES = frozenset(
     {"draft", "scheduled", "running", "paused", "completed", "cancelled"}
 )
 RECIPIENT_STATUSES = frozenset({"pending", "sent", "failed", "skipped"})
+SUPPORTED_CHANNELS = frozenset({"whatsapp", "email"})
 PHONE_RE = re.compile(r"^\+?[1-9]\d{7,14}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def normalize_phone(raw: str) -> str:
@@ -31,6 +33,13 @@ def normalize_phone(raw: str) -> str:
     if not PHONE_RE.match(digits):
         raise HTTPException(status_code=400, detail=f"Invalid phone: {raw!r}")
     return digits
+
+
+def normalize_email(raw: str) -> str:
+    email = (raw or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail=f"Invalid email: {raw!r}")
+    return email[:255]
 
 
 def default_stats() -> dict[str, int]:
@@ -88,32 +97,48 @@ async def add_recipients(
         ).all()
     )
 
-    async def _add(phone: str, contact_id: UUID | None) -> None:
-        if phone in existing or phone in seen:
+    channel = (campaign.channel or "whatsapp").strip().lower()
+
+    async def _add(address: str, contact_id: UUID | None) -> None:
+        if address in existing or address in seen:
             return
-        seen.add(phone)
+        seen.add(address)
         row = CampaignRecipient(
             tenant_id=campaign.tenant_id,
             campaign_id=campaign.id,
             contact_id=contact_id,
-            phone_e164=phone,
+            # Reuse phone_e164 column as recipient address key (E.164 or email).
+            phone_e164=address,
             status="pending",
         )
         session.add(row)
         created.append(row)
 
-    for raw in phones or []:
-        await _add(normalize_phone(raw), None)
-
-    for cid in contact_ids or []:
-        contact = await session.get(Contact, cid)
-        if contact is None or contact.tenant_id != campaign.tenant_id:
-            raise HTTPException(status_code=400, detail=f"Invalid contact_id: {cid}")
-        if not contact.phone_e164:
-            raise HTTPException(
-                status_code=400, detail=f"Contact {cid} has no phone_e164"
-            )
-        await _add(normalize_phone(contact.phone_e164), contact.id)
+    if channel == "email":
+        for raw in phones or []:
+            # Allow explicit email strings via the phones payload for email channel.
+            await _add(normalize_email(raw), None)
+        for cid in contact_ids or []:
+            contact = await session.get(Contact, cid)
+            if contact is None or contact.tenant_id != campaign.tenant_id:
+                raise HTTPException(status_code=400, detail=f"Invalid contact_id: {cid}")
+            if not contact.email:
+                raise HTTPException(
+                    status_code=400, detail=f"Contact {cid} has no email"
+                )
+            await _add(normalize_email(contact.email), contact.id)
+    else:
+        for raw in phones or []:
+            await _add(normalize_phone(raw), None)
+        for cid in contact_ids or []:
+            contact = await session.get(Contact, cid)
+            if contact is None or contact.tenant_id != campaign.tenant_id:
+                raise HTTPException(status_code=400, detail=f"Invalid contact_id: {cid}")
+            if not contact.phone_e164:
+                raise HTTPException(
+                    status_code=400, detail=f"Contact {cid} has no phone_e164"
+                )
+            await _add(normalize_phone(contact.phone_e164), contact.id)
 
     await session.flush()
     await refresh_stats(session, campaign)
@@ -128,15 +153,22 @@ async def run_campaign(
     dry_run: bool = False,
     limit: int = 500,
 ) -> dict[str, Any]:
-    if campaign.channel != "whatsapp":
+    channel = (campaign.channel or "whatsapp").strip().lower()
+    if channel not in SUPPORTED_CHANNELS:
         raise HTTPException(
-            status_code=400, detail="M14 run supports WhatsApp campaigns only"
+            status_code=400, detail=f"Unsupported campaign channel: {channel}"
         )
     if campaign.status in {"completed", "cancelled"}:
         raise HTTPException(
             status_code=400, detail=f"Cannot run campaign in status={campaign.status}"
         )
-    if not (campaign.message_template or campaign.template_name):
+    if channel == "email":
+        if not (campaign.message_template and (campaign.template_name or campaign.name)):
+            raise HTTPException(
+                status_code=400,
+                detail="Email campaigns need subject (template_name) and body (message_template)",
+            )
+    elif not (campaign.message_template or campaign.template_name):
         raise HTTPException(
             status_code=400,
             detail="Campaign needs message_template or template_name before run",
@@ -161,7 +193,7 @@ async def run_campaign(
     campaign.updated_at = now
 
     creds = None
-    if not dry_run:
+    if channel == "whatsapp" and not dry_run:
         from app.integrations.whatsapp_client import (
             WhatsAppConfigError,
             send_template_message,
@@ -189,7 +221,39 @@ async def run_campaign(
                 sent += 1
                 continue
 
+            if channel == "email":
+                from app.emailing.service import create_tracked_email
+
+                subject = (campaign.template_name or campaign.name or "Campaign").strip()
+                msg = await create_tracked_email(
+                    session,
+                    tenant_id=campaign.tenant_id,
+                    to_addresses=row.phone_e164,
+                    subject=subject[:512],
+                    body_html=campaign.message_template,
+                    body_text=campaign.message_template,
+                    contact_id=row.contact_id,
+                    provider="log",
+                    status="logged",
+                    settings=settings,
+                    metadata={
+                        "campaign_id": str(campaign.id),
+                        "campaign_recipient_id": str(row.id),
+                    },
+                )
+                row.status = "sent"
+                row.provider_message_id = str(msg.id)
+                row.sent_at = datetime.now(timezone.utc)
+                row.error = None
+                sent += 1
+                continue
+
             assert creds is not None
+            from app.integrations.whatsapp_client import (
+                send_template_message,
+                send_text_message,
+            )
+
             if campaign.template_name:
                 result = await send_template_message(
                     settings,

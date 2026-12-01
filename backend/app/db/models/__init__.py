@@ -2,24 +2,38 @@
 
 from app.db.models.agent import Agent
 from app.db.models.agent_channel_link import AgentChannelLink
+from app.db.models.agent_hub import (
+    AgentAttentionItem,
+    AgentExecution,
+    AgentHubInstall,
+    AgentInboxItem,
+)
 from app.db.models.agent_tool_binding import AgentToolBinding
 from app.db.models.agent_version import AgentVersion
 from app.db.models.api_key import ApiKey
 from app.db.models.business_profile import BusinessProfile
 from app.db.models.calendar_event import CalendarEvent
 from app.db.models.campaign import Campaign, CampaignRecipient
-from app.db.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+from app.db.models.workflow import (
+    AutomationDismissal,
+    Workflow,
+    WorkflowFolder,
+    WorkflowRun,
+    WorkflowVersion,
+)
 from app.db.models.company import Company
 from app.db.models.contact import Contact
 from app.db.models.contact_company import ContactCompany
 from app.db.models.crm_activity import CrmActivity
 from app.db.models.crm_attachment import CrmAttachment
 from app.db.models.crm_contact_insight import CrmContactInsight
+from app.db.models.crm_event import CrmEvent, WorkflowJob
 from app.db.models.crm_task import CrmTask
 from app.db.models.crm_task_association import CrmTaskAssociation
 from app.db.models.crm_task_queue import CrmTaskQueue, CrmTaskQueueMember
 from app.db.models.crm_view import CrmFormDef, CrmView, TenantCrmSettings
 from app.db.models.deal import Deal
+from app.db.models.email_message import EmailMessage, EmailTrackingEvent
 from app.db.models.lead import Lead
 from app.db.models.pipeline import Pipeline, PipelineStage
 from app.db.models.support_ticket import SupportTicket, SupportTicketEvent
@@ -58,7 +72,11 @@ from app.db.models.webhook import WebhookDelivery, WebhookEndpoint
 
 __all__ = [
     "Agent",
+    "AgentAttentionItem",
     "AgentChannelLink",
+    "AgentExecution",
+    "AgentHubInstall",
+    "AgentInboxItem",
     "AgentToolBinding",
     "AgentVersion",
     "ApiKey",
@@ -72,6 +90,7 @@ __all__ = [
     "CrmActivity",
     "CrmAttachment",
     "CrmContactInsight",
+    "CrmEvent",
     "CrmTask",
     "CrmTaskAssociation",
     "CrmTaskQueue",
@@ -79,13 +98,18 @@ __all__ = [
     "CrmFormDef",
     "CrmView",
     "Deal",
+    "EmailMessage",
+    "EmailTrackingEvent",
     "Lead",
+    "WorkflowJob",
     "TenantCrmSettings",
     "Pipeline",
     "PipelineStage",
     "SupportTicket",
     "SupportTicketEvent",
+    "AutomationDismissal",
     "Workflow",
+    "WorkflowFolder",
     "WorkflowVersion",
     "WorkflowRun",
     "Conversation",

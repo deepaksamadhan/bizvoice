@@ -101,6 +101,11 @@ def _agent_item(a: Agent) -> dict:
     return {
         "id": str(a.id),
         "name": a.name,
+        "description": getattr(a, "description", None),
+        "category": getattr(a, "category", None),
+        "objective": getattr(a, "objective", None),
+        "agent_kind": getattr(a, "agent_kind", None) or "studio",
+        "hub_status": getattr(a, "hub_status", None) or "draft",
         "channel": a.channel,
         "execution_mode": normalize_execution_mode(
             getattr(a, "execution_mode", None)

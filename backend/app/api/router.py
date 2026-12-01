@@ -1,11 +1,14 @@
 from fastapi import APIRouter
 
 from app.api import (
+    activity,
     admin,
+    agent_hub,
     agents,
     analytics,
     api_keys,
     auth,
+    automation,
     business,
     calendar,
     calls,
@@ -20,6 +23,8 @@ from app.api import (
     task_queues,
     deals,
     developer,
+    email_tracking,
+    emails,
     google_integrations,
     leads,
     health,
@@ -29,6 +34,7 @@ from app.api import (
     outbound,
     pipelines,
     platform_conversations,
+    sales_workspace,
     support_tickets,
     rbac,
     tenants,
@@ -80,11 +86,17 @@ api_router.include_router(companies.router)
 api_router.include_router(pipelines.router)
 api_router.include_router(leads.router)
 api_router.include_router(deals.router)
+api_router.include_router(activity.router)
+api_router.include_router(sales_workspace.router)
 api_router.include_router(campaigns.router)
+api_router.include_router(emails.router)
+api_router.include_router(email_tracking.router)
 api_router.include_router(workflows.router)
+api_router.include_router(automation.router)
 api_router.include_router(calendar.router)
 api_router.include_router(business.router)
 api_router.include_router(agents.router)
+api_router.include_router(agent_hub.router)
 api_router.include_router(analytics.router)
 api_router.include_router(usage.router)
 api_router.include_router(developer.router)

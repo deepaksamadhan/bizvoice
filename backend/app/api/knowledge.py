@@ -49,6 +49,7 @@ class SourceCreate(BaseModel):
     source_type: str = Field(default="document", max_length=64)
     description: str | None = None
     status: str = Field(default="active", max_length=32)
+    metadata: dict | None = None
 
 
 class SourceUpdate(BaseModel):
@@ -56,6 +57,7 @@ class SourceUpdate(BaseModel):
     source_type: str | None = Field(default=None, max_length=64)
     description: str | None = None
     status: str | None = Field(default=None, max_length=32)
+    metadata: dict | None = None
 
 
 class SourceIngestRequest(BaseModel):
@@ -161,6 +163,7 @@ async def create_source(
         source_type=stype,
         status=(payload.status or "active").strip(),
         description=payload.description,
+        metadata_json=payload.metadata or {},
     )
     db.add(row)
     await db.commit()
@@ -185,6 +188,8 @@ async def update_source(
         if stype not in _SOURCE_TYPES:
             raise HTTPException(status_code=400, detail="Invalid source_type")
         data["source_type"] = stype
+    if "metadata" in data:
+        data["metadata_json"] = data.pop("metadata") or {}
     for key, value in data.items():
         setattr(row, key, value)
     row.updated_at = datetime.now(timezone.utc)

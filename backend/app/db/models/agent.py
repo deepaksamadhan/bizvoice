@@ -20,6 +20,17 @@ class Agent(Base):
         String(64), ForeignKey("tenants.id"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    objective: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )  # build_demand | win_deals | delight_customers | scale_growth
+    agent_kind: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="studio", index=True
+    )  # studio | hub | marketplace
+    hub_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="draft", index=True
+    )  # draft | active | inactive | error
     channel: Mapped[str] = mapped_column(String(32), nullable=False, default="voice")
     # Denormalized from published version (ai | flow | hybrid)
     execution_mode: Mapped[str] = mapped_column(

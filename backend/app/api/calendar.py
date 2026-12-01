@@ -5,16 +5,19 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
+from app.config import Settings, get_settings
+from app.crm.events import publish_crm_event
 from app.db.models.calendar_event import CalendarEvent
 from app.db.models.contact import Contact
 from app.deps import get_db
+from app.workflows.jobs import drain_tenant_jobs
 
 
 async def _validate_contact(
@@ -83,8 +86,10 @@ async def list_events(
 @router.post("")
 async def create_event(
     payload: EventCreate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "calendar.write")
     await _validate_contact(db, ctx.tenant_id, payload.contact_id)
@@ -99,8 +104,23 @@ async def create_event(
         status=payload.status or "scheduled",
     )
     db.add(row)
+    await db.flush()
+    await publish_crm_event(
+        db,
+        tenant_id=ctx.tenant_id,
+        event_type="calendar.event.created",
+        aggregate_type="calendar_event",
+        aggregate_id=row.id,
+        payload={
+            "event_id": str(row.id),
+            "title": row.title,
+            "status": row.status,
+            "contact_id": str(row.contact_id) if row.contact_id else None,
+        },
+    )
     await db.commit()
     await db.refresh(row)
+    background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 
@@ -108,8 +128,10 @@ async def create_event(
 async def update_event(
     event_id: UUID,
     payload: EventUpdate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "calendar.write")
     row = await db.get(CalendarEvent, event_id)
@@ -118,10 +140,32 @@ async def update_event(
     data = payload.model_dump(exclude_unset=True)
     if "contact_id" in data:
         await _validate_contact(db, ctx.tenant_id, data["contact_id"])
+    prev_status = row.status
     for key, value in data.items():
         setattr(row, key, value)
+    completed = prev_status != row.status and str(row.status).lower() in {
+        "completed",
+        "done",
+        "finished",
+    }
+    if completed:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="calendar.event.completed",
+            aggregate_type="calendar_event",
+            aggregate_id=row.id,
+            payload={
+                "event_id": str(row.id),
+                "title": row.title,
+                "status": row.status,
+                "contact_id": str(row.contact_id) if row.contact_id else None,
+            },
+        )
     await db.commit()
     await db.refresh(row)
+    if completed:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 

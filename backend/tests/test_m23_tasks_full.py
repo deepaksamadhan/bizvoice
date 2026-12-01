@@ -28,7 +28,7 @@ from tests.m1_disposable import (
 
 TEST_JWT = "test-jwt-secret-m23-tasks-full-not-prod!!!!"
 PASSWORD = "TasksFullPass99!"
-HEAD = "0040_hubspot_deals_full"
+HEAD = "0045_crm_events_email"
 
 
 @pytest.fixture(scope="module", autouse=True)

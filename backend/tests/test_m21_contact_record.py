@@ -32,7 +32,7 @@ from tests.m1_disposable import (
 
 TEST_JWT = "test-jwt-secret-m21-contact-record-not-prod!"
 PASSWORD = "ContactRecordPass99!"
-HEAD = "0040_hubspot_deals_full"
+HEAD = "0045_crm_events_email"
 
 
 @pytest.fixture(scope="module", autouse=True)

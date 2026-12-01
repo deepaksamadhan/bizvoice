@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthContext, get_auth_context
 from app.auth.rbac import require_permission
+from app.config import Settings, get_settings
+from app.crm.events import publish_crm_event
 from app.crm.sales import ensure_default_pipeline, list_stages, move_deal_stage
 from app.db.models.company import Company
 from app.db.models.contact import Contact
@@ -24,6 +26,7 @@ from app.db.models.deal import Deal
 from app.db.models.lead import Lead
 from app.db.models.pipeline import Pipeline, PipelineStage
 from app.deps import get_db
+from app.workflows.jobs import drain_tenant_jobs
 
 router = APIRouter(prefix="/v1/deals", tags=["deals"])
 
@@ -248,8 +251,10 @@ async def list_deals(
 @router.post("")
 async def create_deal(
     payload: DealCreate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "deals.write")
     await _validate_optional(
@@ -311,8 +316,27 @@ async def create_deal(
         metadata_json=payload.metadata,
     )
     db.add(row)
+    await db.flush()
+    await publish_crm_event(
+        db,
+        tenant_id=ctx.tenant_id,
+        event_type="deal.created",
+        aggregate_type="deal",
+        aggregate_id=row.id,
+        payload={
+            "deal_id": str(row.id),
+            "name": row.name,
+            "stage_id": str(row.stage_id),
+            "contact_id": str(row.contact_id) if row.contact_id else None,
+            "company_id": str(row.company_id) if row.company_id else None,
+            "amount": str(row.amount) if row.amount is not None else None,
+            "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+            "status": row.status,
+        },
+    )
     await db.commit()
     await db.refresh(row)
+    background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 
@@ -590,8 +614,10 @@ async def get_deal(
 async def update_deal(
     deal_id: UUID,
     payload: DealUpdate,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "deals.write")
     row = await db.get(Deal, deal_id)
@@ -632,11 +658,47 @@ async def update_deal(
         company_id=data.get("company_id", row.company_id),
         lead_id=data.get("lead_id", row.lead_id),
     )
+    prev_owner = row.owner_user_id
+    changed_fields: list[str] = []
     for key, value in data.items():
+        if getattr(row, key, None) != value:
+            changed_fields.append(key)
         setattr(row, key, value)
     row.updated_at = datetime.now(timezone.utc)
+    if changed_fields:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="deal.updated",
+            aggregate_type="deal",
+            aggregate_id=row.id,
+            payload={
+                "deal_id": str(row.id),
+                "contact_id": str(row.contact_id) if row.contact_id else None,
+                "company_id": str(row.company_id) if row.company_id else None,
+                "stage_id": str(row.stage_id),
+                "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+                "changed_fields": changed_fields,
+            },
+        )
+    if "owner_user_id" in changed_fields:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="deal.owner_changed",
+            aggregate_type="deal",
+            aggregate_id=row.id,
+            payload={
+                "deal_id": str(row.id),
+                "owner_user_id": str(row.owner_user_id) if row.owner_user_id else None,
+                "previous_owner_user_id": str(prev_owner) if prev_owner else None,
+                "changed_fields": ["owner_user_id"],
+            },
+        )
     await db.commit()
     await db.refresh(row)
+    if changed_fields:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 
@@ -644,8 +706,10 @@ async def update_deal(
 async def patch_deal_stage(
     deal_id: UUID,
     payload: DealStageMove,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     await require_permission(ctx, db, "deals.write")
     row = await db.get(Deal, deal_id)
@@ -656,12 +720,33 @@ async def patch_deal_stage(
     stage = await db.get(PipelineStage, payload.stage_id)
     if stage is None or stage.tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=400, detail="Invalid stage_id")
+    previous_stage_id = row.stage_id
     try:
         await move_deal_stage(db, deal=row, stage=stage)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if previous_stage_id != row.stage_id:
+        await publish_crm_event(
+            db,
+            tenant_id=ctx.tenant_id,
+            event_type="deal.stage_changed",
+            aggregate_type="deal",
+            aggregate_id=row.id,
+            payload={
+                "deal_id": str(row.id),
+                "name": row.name,
+                "stage_id": str(row.stage_id),
+                "previous_stage_id": str(previous_stage_id),
+                "contact_id": str(row.contact_id) if row.contact_id else None,
+                "company_id": str(row.company_id) if row.company_id else None,
+                "status": row.status,
+                "changed_fields": ["stage_id"],
+            },
+        )
     await db.commit()
     await db.refresh(row)
+    if previous_stage_id != row.stage_id:
+        background_tasks.add_task(drain_tenant_jobs, ctx.tenant_id, settings.database_url)
     return _item(row)
 
 
