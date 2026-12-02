@@ -1,0 +1,189 @@
+@import "tailwindcss";
+
+/* HubSpot Trellis tokens — BizVoice console theme */
+:root {
+  --bg: #f0f0f0;
+  --bg-sidebar: #333333;
+  --bg-card: #ffffff;
+  --bg-muted: #f5f5f5;
+  --line: #cccccc;
+  --line-strong: #8a8a8a;
+  --text: #333333;
+  --text-muted: #666666;
+  --text-soft: #8a8a8a;
+  --text-on-dark: #ffffff;
+  --primary: #00494b;
+  --primary-hover: #006162;
+  --primary-soft: rgba(0, 73, 75, 0.12);
+  --brand: #ff4800;
+  --brand-soft: rgba(255, 72, 0, 0.14);
+  --info: #016de1;
+  --violet: #7d53e9;
+  --violet-soft: #e5e1fa;
+  --green: #00823a;
+  --green-soft: #daefe1;
+  --orange: #c93700;
+  --orange-soft: #fbddd2;
+  --cyan: #007c7d;
+  --cyan-soft: #cdf8f5;
+  --pink: #d20688;
+  --pink-soft: #fbdbe9;
+  --alert: #ac0020;
+  --alert-soft: #fcece9;
+  --radius-sm: 6px;
+  --radius-md: 16px;
+  --radius: 16px;
+  --radius-pill: 9999px;
+  --shadow: 0 1px 8px rgba(20, 20, 20, 0.08);
+  --shadow-lg: 0 8px 16px rgba(20, 20, 20, 0.04);
+  --font-ui: var(--font-lexend-deca), "Lexend Deca", Helvetica, Arial, sans-serif;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-sidebar: var(--bg-sidebar);
+  --color-bg-card: var(--bg-card);
+  --color-bg-muted: var(--bg-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-soft: var(--text-soft);
+  --color-text-on-dark: var(--text-on-dark);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-info: var(--info);
+  --color-violet: var(--violet);
+  --color-violet-soft: var(--violet-soft);
+  --color-green: var(--green);
+  --color-green-soft: var(--green-soft);
+  --color-orange: var(--orange);
+  --color-orange-soft: var(--orange-soft);
+  --color-cyan: var(--cyan);
+  --color-cyan-soft: var(--cyan-soft);
+  --color-pink: var(--pink);
+  --color-pink-soft: var(--pink-soft);
+  --color-alert: var(--alert);
+  --color-alert-soft: var(--alert-soft);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-panel: var(--radius-md);
+  --radius-pill: var(--radius-pill);
+  --font-sans: var(--font-ui);
+  --font-display: var(--font-ui);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 400;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  text-decoration: none;
+}
+
+::selection {
+  background: rgba(0, 73, 75, 0.18);
+}
+
+.app-canvas {
+  position: relative;
+  background: var(--bg);
+}
+
+.display {
+  font-family: var(--font-ui);
+}
+
+.glass {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+}
+
+.card-soft {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.card-hover {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card-hover:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.35s ease both;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.live-dot {
+  animation: pulse-dot 1.5s ease-in-out infinite;
+}
+
+@keyframes wave {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.wave-bar {
+  transform-origin: center;
+  animation: wave 1.2s ease-in-out infinite;
+}
